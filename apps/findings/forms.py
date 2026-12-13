@@ -15,6 +15,49 @@ from .models import Finding, FindingNote
 _REFERENCE_ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 
+class ReferenceValidationError(ValueError):
+    """Raised by :func:`clean_reference_list` on an invalid reference list.
+
+    A plain ``ValueError`` subclass so callers in both the form layer and
+    the API serializer layer can translate it into their own validation
+    error type without importing Django forms / DRF into the other.
+    """
+
+
+def clean_reference_list(raw: object) -> list[str]:
+    """Validate and normalise a ``Finding.references`` value.
+
+    Single source of truth for the stored-XSS defence on references (see
+    ``FindingForm.clean_references`` and the API serializer). Strips
+    whitespace, drops empties, and requires a valid ``http``/``https`` URL
+    with a host on every survivor. Raises :class:`ReferenceValidationError`
+    (a ``ValueError``) on any bad input.
+    """
+    if not isinstance(raw, list):
+        msg = "References must be a list of URLs."
+        raise ReferenceValidationError(msg)
+    cleaned: list[str] = []
+    for entry in raw:
+        if not isinstance(entry, str):
+            msg = "References must be a list of URL strings."
+            raise ReferenceValidationError(msg)
+        value = entry.strip()
+        if not value:
+            continue
+        parsed = urlparse(value)
+        if parsed.scheme.lower() not in _REFERENCE_ALLOWED_SCHEMES:
+            msg = (
+                f"Reference {value!r} must start with http:// or https://. "
+                "Other URL schemes are not allowed."
+            )
+            raise ReferenceValidationError(msg)
+        if not parsed.netloc:
+            msg = f"Reference {value!r} is missing a host."
+            raise ReferenceValidationError(msg)
+        cleaned.append(value)
+    return cleaned
+
+
 class FindingForm(forms.ModelForm):
     """Editable Finding fields. `severity` is derived on save and excluded."""
 
@@ -96,33 +139,14 @@ class FindingForm(forms.ModelForm):
         The chip input lets the user type any string. Without this, a
         reference like `javascript:alert(document.cookie)` lands in the
         JSONField and detail.html renders it inside an <a href>, executing
-        in the clicker's session. Strip whitespace, drop empties, and
-        require a valid http/https scheme on every survivor.
+        in the clicker's session. Delegates to ``clean_reference_list`` so
+        the form and the agent API enforce identical rules.
         """
         raw = self.cleaned_data.get("references") or []
-        if not isinstance(raw, list):
-            msg = "References must be a list of URLs."
-            raise forms.ValidationError(msg)
-        cleaned: list[str] = []
-        for entry in raw:
-            if not isinstance(entry, str):
-                msg = "References must be a list of URL strings."
-                raise forms.ValidationError(msg)
-            value = entry.strip()
-            if not value:
-                continue
-            parsed = urlparse(value)
-            if parsed.scheme.lower() not in _REFERENCE_ALLOWED_SCHEMES:
-                msg = (
-                    f"Reference {value!r} must start with http:// or https://. "
-                    "Other URL schemes are not allowed."
-                )
-                raise forms.ValidationError(msg)
-            if not parsed.netloc:
-                msg = f"Reference {value!r} is missing a host."
-                raise forms.ValidationError(msg)
-            cleaned.append(value)
-        return cleaned
+        try:
+            return clean_reference_list(raw)
+        except ReferenceValidationError as exc:
+            raise forms.ValidationError(str(exc)) from exc
 
 
 class FindingNoteForm(forms.ModelForm):

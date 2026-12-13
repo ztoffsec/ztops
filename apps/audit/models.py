@@ -48,6 +48,15 @@ class AuditAction(models.TextChoices):
     # privileged enough to warrant audit churn).
     FINDING_DELETED = "finding_deleted", "Finding Deleted"
 
+    # Agent-API finding writes. Unlike the interactive UI (where create /
+    # edit are routine and un-audited), every write that arrives over the
+    # bearer API is attributed to a token and recorded for forensic
+    # reconstruction of automated activity.
+    FINDING_CREATED_API = "finding_created_api", "Finding Created (API)"
+    FINDING_UPDATED_API = "finding_updated_api", "Finding Updated (API)"
+    FINDING_STATUS_CHANGED_API = "finding_status_changed_api", "Finding Status Changed (API)"
+    FINDING_NOTE_ADDED_API = "finding_note_added_api", "Finding Note Added (API)"
+
     # Review workflow — each transition emits exactly one row so the
     # state-machine history is fully reconstructable from the audit log.
     REVIEW_STARTED = "review_started", "Review Started"
