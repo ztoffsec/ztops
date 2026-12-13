@@ -3,14 +3,34 @@
 All API views subclass ``ApiView`` so they inherit the hardened defaults from
 ``settings.REST_FRAMEWORK`` (bearer auth only, JSON only, IsAuthenticated +
 HasTokenScopes, per-token throttle) and ``Cache-Control: no-store``.
+
+Authorization is two-layered on every view: the scope layer
+(``required_scopes``) gates *which operation* a token may call; the per-object
+layer (``Finding.can_user_view`` / ``can_user_edit``, applied here with the
+token owner as the subject) gates *which object*. The two are ANDed — a scope
+never widens per-object access. A finding the owner cannot view returns 404
+(never 403) so the API does not leak the existence of findings under review.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from django.http import Http404
+from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.audit.models import AuditAction
+from apps.findings.models import Finding, FindingNote
+
+from .pagination import FindingPagination
+from .serializers import (
+    FindingNoteSerializer,
+    FindingSerializer,
+    FindingStatusSerializer,
+)
+from .services import audit_api
 
 if TYPE_CHECKING:
     from rest_framework.request import Request
@@ -55,4 +75,171 @@ class MeView(ApiView):
                     "expires_at": token.expires_at.isoformat(),
                 },
             },
+        )
+
+
+class FindingApiView(ApiView):
+    """Shared per-object access helpers for the finding endpoints."""
+
+    def get_viewable_finding(self, request: Request, finding_id: str) -> Finding:
+        """Return a finding the token owner may view, else 404.
+
+        404 (not 403) on a non-viewable finding so the API never confirms the
+        existence of a finding the owner cannot see (no enumeration of
+        findings under review).
+        """
+        finding = (
+            Finding.objects.select_related("vendor", "reported_by", "reviewed_by")
+            .filter(pk=finding_id)
+            .first()
+        )
+        if finding is None or not finding.can_user_view(request.user):
+            raise Http404
+        return finding
+
+    @staticmethod
+    def require_edit(request: Request, finding: Finding) -> None:
+        """403 if the (viewable) finding is not editable by the token owner.
+
+        The finding is already known to be viewable here, so a 403 leaks
+        nothing new — it is the honest answer that the owner lacks write
+        access, matching the UI's assigned-researchers/superadmin rule.
+        """
+        if not finding.can_user_edit(request.user):
+            msg = "You do not have edit access to this finding."
+            raise exceptions.PermissionDenied(msg)
+
+    def _audit(
+        self,
+        request: Request,
+        action: AuditAction,
+        finding: Finding,
+        metadata: dict[str, Any],
+    ) -> None:
+        audit_api(
+            action=action,
+            token=request.auth,
+            actor=request.user,
+            request=request._request,  # noqa: SLF001 — underlying HttpRequest for IP/UA
+            target_kind="finding",
+            target_id=str(finding.id),
+            target_label=finding.internal_id,
+            metadata=metadata,
+        )
+
+
+class FindingListCreateView(FindingApiView):
+    """GET: list findings the owner can view. POST: create a finding."""
+
+    required_scopes = {
+        "GET": frozenset({"findings:read"}),
+        "POST": frozenset({"findings:write"}),
+    }
+
+    def get(self, request: Request) -> Response:
+        queryset = (
+            Finding.viewable_by(request.user)
+            .select_related("vendor", "reported_by", "reviewed_by")
+            .order_by("-created_at")
+        )
+        paginator = FindingPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = FindingSerializer(page, many=True, context={"request": request})
+        return paginator.get_paginated_response(serializer.data)
+
+    def post(self, request: Request) -> Response:
+        serializer = FindingSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        finding = serializer.save()
+        self._audit(
+            request,
+            AuditAction.FINDING_CREATED_API,
+            finding,
+            {"review_state": finding.review_state},
+        )
+        return Response(
+            FindingSerializer(finding, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class FindingDetailView(FindingApiView):
+    """GET: finding detail. PATCH: partial update of content fields."""
+
+    required_scopes = {
+        "GET": frozenset({"findings:read"}),
+        "PATCH": frozenset({"findings:write"}),
+    }
+
+    def get(self, request: Request, finding_id: str) -> Response:
+        finding = self.get_viewable_finding(request, finding_id)
+        return Response(FindingSerializer(finding, context={"request": request}).data)
+
+    def patch(self, request: Request, finding_id: str) -> Response:
+        finding = self.get_viewable_finding(request, finding_id)
+        self.require_edit(request, finding)
+        serializer = FindingSerializer(
+            finding,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        changed = sorted(serializer.validated_data.keys())
+        finding = serializer.save()
+        self._audit(
+            request,
+            AuditAction.FINDING_UPDATED_API,
+            finding,
+            {"fields": changed},
+        )
+        return Response(FindingSerializer(finding, context={"request": request}).data)
+
+
+class FindingStatusView(FindingApiView):
+    """PATCH: change ``Finding.status`` only (never review_state)."""
+
+    required_scopes = {"PATCH": frozenset({"findings:status"})}
+
+    def patch(self, request: Request, finding_id: str) -> Response:
+        finding = self.get_viewable_finding(request, finding_id)
+        self.require_edit(request, finding)
+        previous = finding.status
+        serializer = FindingStatusSerializer(finding, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        finding = serializer.save()
+        self._audit(
+            request,
+            AuditAction.FINDING_STATUS_CHANGED_API,
+            finding,
+            {"from": previous, "to": finding.status},
+        )
+        return Response({"id": str(finding.id), "status": finding.status})
+
+
+class FindingNoteCreateView(FindingApiView):
+    """POST: append a note to a finding (owner must be able to edit it)."""
+
+    required_scopes = {"POST": frozenset({"notes:write"})}
+
+    def post(self, request: Request, finding_id: str) -> Response:
+        finding = self.get_viewable_finding(request, finding_id)
+        self.require_edit(request, finding)
+        serializer = FindingNoteSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        note = FindingNote.objects.create(
+            finding=finding,
+            author=request.user,
+            author_email=request.user.email,
+            body=serializer.validated_data["body"],
+        )
+        self._audit(
+            request,
+            AuditAction.FINDING_NOTE_ADDED_API,
+            finding,
+            {"note_id": str(note.id)},
+        )
+        return Response(
+            FindingNoteSerializer(note, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
         )

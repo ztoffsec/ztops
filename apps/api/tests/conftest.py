@@ -11,9 +11,12 @@ from django.utils import timezone
 
 from apps.accounts.models import Role, User
 from apps.api.models import ApiToken
+from apps.findings.models import Channel, Finding
+from apps.vendors.models import Vendor
 from core.security import api_tokens
 
 MakeToken = Callable[..., tuple[ApiToken, str]]
+MakeFinding = Callable[..., Finding]
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +44,40 @@ def root(db: None) -> User:
         display_name="Root",
         role=Role.SUPERADMIN,
     )
+
+
+@pytest.fixture
+def reviewer(db: None) -> User:
+    return User.objects.create_user(
+        email="rev@example.com",
+        display_name="Reviewer",
+        is_reviewer=True,
+    )
+
+
+@pytest.fixture
+def vendor(db: None) -> Vendor:
+    return Vendor.objects.create(slug="acme", name="Acme")
+
+
+@pytest.fixture
+def make_finding(vendor: Vendor) -> MakeFinding:
+    """Create a Finding reported by a given user, defaulting to APPROVED.
+
+    Pass ``review_state`` to exercise the visibility gate.
+    """
+
+    def _make(reporter: User, **overrides: object) -> Finding:
+        defaults: dict[str, object] = {
+            "title": "test finding",
+            "vendor": vendor,
+            "channel": Channel.OTHER.value,
+            "reported_by": reporter,
+        }
+        defaults.update(overrides)
+        return Finding.objects.create(**defaults)
+
+    return _make
 
 
 @pytest.fixture

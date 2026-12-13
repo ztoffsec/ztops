@@ -304,6 +304,25 @@ class Finding(models.Model):
             return True
         return self.reported_by_id == user.pk
 
+    @classmethod
+    def viewable_by(cls, user: object) -> models.QuerySet[Finding]:
+        """Queryset of findings ``user`` may view — the set form of
+        ``can_user_view``.
+
+        Single source of truth for list/bulk access so a listing can never
+        leak a row the per-object check would reject (no IDOR). An
+        unauthenticated user sees nothing; a review authority sees
+        everything; everyone else sees approved findings plus their own
+        reports.
+        """
+        if not getattr(user, "is_authenticated", False):
+            return cls.objects.none()
+        if getattr(user, "is_review_authority", False):
+            return cls.objects.all()
+        return cls.objects.filter(
+            models.Q(review_state=ReviewState.APPROVED.value) | models.Q(reported_by_id=user.pk),
+        )
+
     def can_user_review(self, user: object) -> bool:
         """Reviewers + superadmins can transition review_state and post
         private review notes. The reporter cannot review their own."""

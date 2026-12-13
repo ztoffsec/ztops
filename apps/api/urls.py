@@ -10,4 +10,16 @@ app_name = "api"
 
 urlpatterns = [
     path("me/", views.MeView.as_view(), name="me"),
+    path("findings/", views.FindingListCreateView.as_view(), name="findings"),
+    path("findings/<uuid:finding_id>/", views.FindingDetailView.as_view(), name="finding-detail"),
+    path(
+        "findings/<uuid:finding_id>/status/",
+        views.FindingStatusView.as_view(),
+        name="finding-status",
+    ),
+    path(
+        "findings/<uuid:finding_id>/notes/",
+        views.FindingNoteCreateView.as_view(),
+        name="finding-notes",
+    ),
 ]
