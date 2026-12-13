@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from django.core.validators import URLValidator
+from django.utils.text import slugify
 from rest_framework import serializers
 
 from apps.findings.forms import ReferenceValidationError, clean_reference_list
@@ -32,6 +34,10 @@ from apps.vendors.models import Vendor
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
+
+# Mirrors ``Vendor.slug``'s SlugField max_length. The server-derived slug is
+# truncated to this length so a long name can never overflow the column.
+VENDOR_SLUG_MAX_LEN = 80
 
 # Content fields a researcher owns and may set via findings:write. Mirrors the
 # UI FindingForm's field list, minus `status` (its own findings:status
@@ -236,3 +242,84 @@ class FindingNoteSerializer(StrictFieldsMixin, serializers.ModelSerializer):
             msg = "Note body is required."
             raise serializers.ValidationError(msg)
         return cleaned
+
+
+def derive_vendor_slug(name: str) -> str:
+    """Server-side slug from a vendor name (Django's canonical slugify).
+
+    The slug is never client-settable: it is computed here and truncated to
+    the column width. A trailing hyphen from truncation is stripped so the
+    result is a clean slug. May return ``""`` for a name with no sluggable
+    characters — callers must treat that as a validation error.
+    """
+    return slugify(name)[:VENDOR_SLUG_MAX_LEN].rstrip("-")
+
+
+class VendorSerializer(StrictFieldsMixin, serializers.ModelSerializer):
+    """Read + create serializer for a Vendor.
+
+    Mass-assignment safe: ``writable_fields`` is the exact allow-list a
+    researcher owns on create. ``slug`` is **derived server-side** from the
+    name and is never accepted from the client — a client-supplied ``slug``
+    (like ``created_by`` / ``id`` / timestamps) is rejected with 400 by
+    ``StrictFieldsMixin``. ``created_by`` / ``created_by_email`` are set to the
+    token owner in ``create``. ``created_by_email`` is exposed read-only,
+    mirroring ``FindingSerializer.reported_by_email``.
+    """
+
+    writable_fields = frozenset({"name", "website", "description"})
+
+    name = serializers.CharField(max_length=200)
+    # URLField already applies a URLValidator; the extra http/https validator
+    # narrows it so schemes like ftp (which the default would allow) are 400.
+    website = serializers.URLField(
+        max_length=300,
+        required=False,
+        allow_blank=True,
+        validators=[URLValidator(schemes=["http", "https"])],
+    )
+    description = serializers.CharField(required=False, allow_blank=True)
+
+    class Meta:
+        model = Vendor
+        fields = (
+            "id",
+            "slug",
+            "name",
+            "description",
+            "website",
+            "created_by_email",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = (  # noqa: RUF012 — DRF Meta convention
+            "id",
+            "slug",
+            "created_by_email",
+            "created_at",
+            "updated_at",
+        )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
+        slug = derive_vendor_slug(attrs.get("name", ""))
+        if not slug:
+            raise serializers.ValidationError(
+                {"name": "Name must contain letters or digits to form a slug."},
+            )
+        attrs["slug"] = slug
+        return attrs
+
+    def create(self, validated_data: dict[str, Any]) -> Vendor:
+        user: User = self.context["request"].user
+        vendor = Vendor(
+            name=validated_data["name"],
+            slug=validated_data["slug"],
+            description=validated_data.get("description", ""),
+            website=validated_data.get("website", ""),
+            # Owner attribution is server-set — never client-supplied.
+            created_by=user,
+            created_by_email=user.email,
+        )
+        vendor.save()
+        return vendor

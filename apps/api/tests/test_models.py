@@ -23,6 +23,8 @@ def test_scope_registry_is_exactly_the_agreed_set() -> None:
         "findings:status",
         "notes:write",
         "attachments:write",
+        "vendors:read",
+        "vendors:write",
     } == ALL_SCOPES
     # Review approval / superadmin actions are never exposed via API scopes.
     assert not any("review" in s or "admin" in s for s in ALL_SCOPES)
@@ -69,6 +71,8 @@ def _insert(user: User, **overrides: object) -> None:
         {"scopes": []},
         {"scopes": ["review:approve"]},
         {"scopes": ["findings:read", "superadmin"]},
+        {"scopes": ["vendors:admin"]},
+        {"scopes": ["vendors:read", "vendors:delete"]},
         {"expires_at": timezone.now() + timedelta(days=91)},
         {"expires_at": timezone.now() - timedelta(seconds=1)},
     ],
@@ -76,6 +80,13 @@ def _insert(user: User, **overrides: object) -> None:
 def test_db_rejects_invalid_scopes_and_lifetimes(alice: User, overrides: dict[str, object]) -> None:
     with pytest.raises(IntegrityError):
         _insert(alice, **overrides)
+
+
+@pytest.mark.django_db
+def test_db_accepts_new_vendor_scopes(alice: User) -> None:
+    """The widened CHECK constraint admits vendors:read / vendors:write."""
+    _insert(alice, scopes=["vendors:read", "vendors:write"], prefix="aaaaaaaaaaaa")
+    assert ApiToken.objects.filter(scopes__contains=["vendors:write"]).exists()
 
 
 @pytest.mark.django_db

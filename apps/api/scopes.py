@@ -19,6 +19,8 @@ class Scope(models.TextChoices):
     FINDINGS_STATUS = "findings:status", "Change finding status"
     NOTES_WRITE = "notes:write", "Add notes to findings"
     ATTACHMENTS_WRITE = "attachments:write", "Upload attachments"
+    VENDORS_READ = "vendors:read", "List and read vendors"
+    VENDORS_WRITE = "vendors:write", "Create vendors"
 
 
 ALL_SCOPES: frozenset[str] = frozenset(Scope.values)
