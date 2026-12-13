@@ -24,6 +24,7 @@ The two are ANDed. A scope never widens what the owner can reach: a
 | PATCH | `/api/v1/findings/{id}/` | `findings:write` | Partial update of content fields. |
 | PATCH | `/api/v1/findings/{id}/status/` | `findings:status` | Change `status` only. |
 | POST | `/api/v1/findings/{id}/notes/` | `notes:write` | Append a note. |
+| POST | `/api/v1/findings/{id}/images/` | `attachments:write` | Upload an inline image ([images.md](images.md)). |
 
 `{id}` is the finding UUID. A non-UUID path returns 404 at routing.
 
@@ -69,7 +70,8 @@ Field notes:
 - **`narrative` / `poc` / `remediation`** and a note's **`body`** are Markdown,
   stored and returned **raw** — the API does not render HTML. A note `body` is
   trimmed and may not be empty. Put screenshots and other evidence inline in the
-  Markdown; there is no file-attachment API.
+  Markdown — upload them with the [images API](images.md) and embed the returned
+  URL. There is no arbitrary file-attachment API.
 - **`affected_hosts`** are scoped to the finding's vendor and de-duplicated
   case-insensitively.
 

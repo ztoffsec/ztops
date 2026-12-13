@@ -273,6 +273,10 @@ API_TOKEN_MAX_ACTIVE_PER_USER = int(env("API_TOKEN_MAX_ACTIVE_PER_USER", "10"))
 API_TOKEN_LAST_USED_RESOLUTION_SECONDS = 300
 API_TOKEN_THROTTLE_RATE = env("API_TOKEN_THROTTLE_RATE", "120/m")
 API_AUTH_FAILURE_RATE = env("API_AUTH_FAILURE_RATE", "10/m")
+# Upper bound on inline images per finding, enforced by the API image-upload
+# endpoint to bound storage/DoS abuse by an automated caller (the UI shares
+# the same pipeline but is interactively rate-limited by a human).
+API_MAX_IMAGES_PER_FINDING = int(env("API_MAX_IMAGES_PER_FINDING", "100"))
 
 # Step-up (fresh passkey assertion) grants are one-shot and expire quickly.
 STEP_UP_MAX_AGE_SECONDS = 120

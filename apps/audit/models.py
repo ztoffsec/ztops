@@ -56,6 +56,7 @@ class AuditAction(models.TextChoices):
     FINDING_UPDATED_API = "finding_updated_api", "Finding Updated (API)"
     FINDING_STATUS_CHANGED_API = "finding_status_changed_api", "Finding Status Changed (API)"
     FINDING_NOTE_ADDED_API = "finding_note_added_api", "Finding Note Added (API)"
+    FINDING_IMAGE_UPLOADED_API = "finding_image_uploaded_api", "Finding Image Uploaded (API)"
     # Vendor writes over the bearer API. The UI's vendor create is routine and
     # un-audited, but an API-originated create is attributed to a token and
     # recorded (metadata: vendor id + slug only — never secrets).

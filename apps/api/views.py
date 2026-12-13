@@ -16,14 +16,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.http import Http404
+from PIL.Image import DecompressionBombError
 from rest_framework import exceptions, status
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.attachments.models import Attachment
+from apps.attachments.views import InlineImageError, attach_inline_image
 from apps.audit.models import AuditAction
 from apps.findings.models import Finding, FindingNote
 from apps.vendors.models import Vendor
@@ -246,6 +251,95 @@ class FindingNoteCreateView(FindingApiView):
         )
         return Response(
             FindingNoteSerializer(note, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class FindingImageUploadView(FindingApiView):
+    """POST: upload an inline image (screenshot) to a finding.
+
+    This is the ONLY multipart endpoint in the API. Every other endpoint is
+    JSON-only (``settings.REST_FRAMEWORK['DEFAULT_PARSER_CLASSES']`` is
+    ``JSONParser``); this view narrowly overrides ``parser_classes`` to accept
+    ``multipart/form-data`` so an agent can send an image file. A non-multipart
+    (e.g. JSON) body is rejected by DRF content negotiation (415). No cookies,
+    session or CSRF are involved here — bearer auth only, same as every other
+    endpoint — so the multipart deviation adds no CSRF surface.
+
+    The bytes are never trusted: the existing inline-image pipeline
+    (``apps.attachments.views.attach_inline_image`` -> ``reencode_image``) is
+    reused unchanged. It enforces ``ATTACHMENTS_MAX_SIZE`` (100 MiB) and
+    re-encodes with Pillow to a clean PNG/JPEG raster (stripping EXIF,
+    polyglots and SVG scripts), then stores it content-addressed outside the
+    static tree with ``is_inline_image=True`` / ``scan_status=SKIPPED``. The
+    returned relative URL is the same-origin serve URL the UI uses; an agent
+    embeds it in ``narrative``/``poc``/``remediation`` markdown via PATCH.
+
+    Access is the two-layer finding gate, identical to PATCH/notes:
+    ``get_viewable_finding`` (404 if the owner cannot view it) then
+    ``require_edit`` (403 if the owner cannot edit it). A per-finding image cap
+    (``API_MAX_IMAGES_PER_FINDING``) bounds abuse by an automated caller.
+    """
+
+    # Single-endpoint deviation from the API-wide JSON-only parser. Documented
+    # in docs/api and the PR. Bearer-only, so no cookie/CSRF surface is added.
+    parser_classes = (MultiPartParser,)
+    required_scopes = {"POST": frozenset({"attachments:write"})}
+
+    def post(self, request: Request, finding_id: str) -> Response:
+        finding = self.get_viewable_finding(request, finding_id)
+        self.require_edit(request, finding)
+
+        # Cap check first (cheap COUNT) so an over-cap caller never triggers the
+        # expensive Pillow decode/re-encode — the cap is a DoS bound, not just a
+        # storage bound. 409 (not 400): the request is well-formed; it conflicts
+        # with the finding's current state, and the caller can distinguish it.
+        cap = int(settings.API_MAX_IMAGES_PER_FINDING)
+        if Attachment.objects.filter(finding=finding, is_inline_image=True).count() >= cap:
+            return Response(
+                {"detail": f"This finding already has the maximum of {cap} inline images."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        upload_file = request.FILES.get("image")
+        if upload_file is None:
+            msg = "Attach the image as the multipart field 'image'."
+            raise exceptions.ValidationError({"image": msg})
+
+        try:
+            attachment, url = attach_inline_image(finding, upload_file, request.user)
+        except InlineImageError as exc:
+            # too_large / not_an_image both map to a clean 400 with a stable,
+            # non-leaky message; the raw bytes never reach the caller or a log.
+            reason = exc.args[0]
+            detail = (
+                f"Image exceeds the maximum size of {settings.ATTACHMENTS_MAX_SIZE} bytes."
+                if reason == "too_large"
+                else "File is not a supported raster image (PNG/JPEG)."
+            )
+            raise exceptions.ValidationError({"image": detail}) from exc
+        except DecompressionBombError as exc:
+            # A tiny file can declare a huge canvas; Pillow's MAX_IMAGE_PIXELS
+            # guard (inside reencode_image) raises before allocating, so no
+            # memory is spent — but the error is not an InlineImageError. Map it
+            # to a clean 400 here so this new automated-caller entry point fails
+            # closed instead of surfacing a 500. The shared pipeline is untouched.
+            raise exceptions.ValidationError(
+                {"image": "Image dimensions are too large to process."},
+            ) from exc
+
+        self._audit(
+            request,
+            AuditAction.FINDING_IMAGE_UPLOADED_API,
+            finding,
+            {
+                "attachment_id": str(attachment.id),
+                "content_type": attachment.content_type,
+                "size_bytes": attachment.size_bytes,
+            },
+        )
+        return Response(
+            {"id": str(attachment.id), "url": url},
             status=status.HTTP_201_CREATED,
         )
 
