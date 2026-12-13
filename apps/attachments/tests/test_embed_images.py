@@ -17,6 +17,7 @@ from PIL import Image
 from apps.accounts.models import Role, User
 from apps.attachments.images import ImageRejected, reencode_image
 from apps.attachments.models import Attachment
+from apps.attachments.storage import store_bytes
 from apps.findings.models import Channel, Finding, ReviewState
 from apps.vendors.models import Vendor
 
@@ -156,20 +157,23 @@ def test_serve_image_returns_inline_image(client: Client, settings_root: Path) -
 
 
 @pytest.mark.django_db
-def test_serve_image_refuses_a_regular_attachment(client: Client, settings_root: Path) -> None:
-    """The XSS-prevention guarantee: a normal (download-only) artifact can
-    NEVER be served inline through the image endpoint, even if someone crafts
-    the URL."""
+def test_serve_image_refuses_a_non_inline_attachment(client: Client, settings_root: Path) -> None:
+    """The XSS-prevention guarantee: a non-inline row (e.g. a legacy file
+    attachment left over before purge) can NEVER be served inline through the
+    image endpoint, even if someone crafts the URL."""
     owner = _user("g@example.com")
     f = _finding(owner)
     client.force_login(owner)
-    # Upload a normal artifact (not via the image path → is_inline_image False).
-    client.post(
-        f"/findings/artifacts/{f.id}/upload/",
-        data={"file": SimpleUploadedFile("evil.html", b"<script>alert(1)</script>")},
+    # A non-inline row created directly (the arbitrary-upload view is gone).
+    sha256, _path, size = store_bytes(b"<script>alert(1)</script>", str(f.id))
+    att = Attachment.objects.create(
+        finding=f,
+        filename="evil.html",
+        content_type="text/html",
+        size_bytes=size,
+        sha256_hash=sha256,
+        is_inline_image=False,
     )
-    att = Attachment.objects.get(finding=f)
-    assert att.is_inline_image is False
     resp = client.get(f"/findings/artifacts/{f.id}/{att.id}/image/")
     assert resp.status_code == 404  # refused — not an inline image
     _ = settings_root

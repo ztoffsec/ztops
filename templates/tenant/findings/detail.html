@@ -115,7 +115,6 @@
     <a href="?tab=overview" data-tab-link="overview" class="{% if active_tab == 'overview' %}active{% endif %}">Overview</a>
     <a href="?tab=notes" data-tab-link="notes" class="{% if active_tab == 'notes' %}active{% endif %}">Notes <span class="count">{{ notes|length }}</span></a>
     <a href="?tab=researchers" data-tab-link="researchers" class="{% if active_tab == 'researchers' %}active{% endif %}">Researchers <span class="count">{{ assigned_researchers|length }}</span></a>
-    <a href="?tab=artifacts" data-tab-link="artifacts" class="{% if active_tab == 'artifacts' %}active{% endif %}">Artifacts <span class="count">{{ attachments|length }}</span></a>
     {% if can_view_review %}
     <a href="?tab=review" data-tab-link="review" class="{% if active_tab == 'review' %}active{% endif %}">Review <span class="count">{{ review_notes_rendered|length }}</span></a>
     {% endif %}
@@ -242,60 +241,6 @@
         <p class="subtle" style="margin-top: 0.5rem">All active users are already assigned.</p>
       {% endif %}
     </form>
-    {% endif %}
-  </div>
-
-  {# ---- Artifacts tab ---- #}
-  <div class="tab-panel {% if active_tab == 'artifacts' %}active{% endif %}" data-tab-panel="artifacts">
-    <p class="meta">
-      Evidence files: PoC scripts, screenshots, recordings, packet captures.
-      Files are stored outside the static-files tree and only served to
-      authenticated users as <code>application/octet-stream</code>.
-    </p>
-
-    {% if attachments %}
-    <div>
-      {% for a in attachments %}
-      <div class="artifact-row">
-        <div class="artifact-icon">{{ a.filename|slice:"-4:"|upper }}</div>
-        <div class="artifact-meta">
-          <div class="name">
-            <a href="{% url 'attachments:download' finding.id a.id %}">{{ a.filename }}</a>
-          </div>
-          <div class="sub">
-            {{ a.size_bytes|filesizeformat }} &middot;
-            sha256 <span class="mono">{{ a.sha256_hash|slice:":12" }}…</span> &middot;
-            uploaded by {{ a.uploaded_by.display_name|default:a.uploaded_by_email|default:"unknown" }}
-            on {{ a.uploaded_at|date:"Y-m-d H:i" }} UTC
-            &middot; scan: <span class="pill">{{ a.get_scan_status_display }}</span>
-          </div>
-        </div>
-        <div class="artifact-actions">
-          {% if can_edit or request.user.id == a.uploaded_by_id %}
-          <form method="post" action="{% url 'attachments:delete' finding.id a.id %}" class="inline-form" data-confirm="Delete {{ a.filename }}?">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-remove">Remove</button>
-          </form>
-          {% endif %}
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-    {% else %}
-    <p class="subtle">No artifacts uploaded yet.</p>
-    {% endif %}
-
-    {% if can_edit %}
-    <form method="post" action="{% url 'attachments:upload' finding.id %}" enctype="multipart/form-data" class="dropzone">
-      {% csrf_token %}
-      <p class="meta">Pick one or more files to upload as evidence for this finding.</p>
-      <div class="field" style="margin-bottom: 0.75rem">
-        <input type="file" name="file" multiple required>
-      </div>
-      <button type="submit">Upload</button>
-    </form>
-    {% else %}
-    <p class="subtle deny-form">Only assigned researchers can upload artifacts.</p>
     {% endif %}
   </div>
 
