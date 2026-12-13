@@ -318,9 +318,6 @@ def finding_detail(request: HttpRequest, finding_id: str) -> HttpResponse:
         )
     notes = list(finding.notes.all())
     notes_rendered = [{"note": n, "body_html": render_markdown(n.body)} for n in notes]
-    attachments = list(
-        finding.attachments.select_related("uploaded_by").order_by("-uploaded_at"),
-    )
     # Review tab data — gated by the same set as the review actions.
     can_review = finding.can_user_review(request.user)
     can_view_review = finding.can_user_view_private_notes(request.user)
@@ -333,7 +330,7 @@ def finding_detail(request: HttpRequest, finding_id: str) -> HttpResponse:
             {"note": n, "body_html": render_markdown(n.body)} for n in review_notes
         ]
     tab = (request.GET.get("tab") or "overview").lower()
-    allowed_tabs = {"overview", "notes", "researchers", "artifacts", "metadata"}
+    allowed_tabs = {"overview", "notes", "researchers", "metadata"}
     if can_view_review:
         allowed_tabs.add("review")
     if tab not in allowed_tabs:
@@ -350,7 +347,6 @@ def finding_detail(request: HttpRequest, finding_id: str) -> HttpResponse:
             "notes": notes,
             "notes_rendered": notes_rendered,
             "note_form": FindingNoteForm(),
-            "attachments": attachments,
             "can_edit": finding.can_user_edit(request.user),
             "can_manage_collaborators": can_manage,
             "can_review": can_review,
