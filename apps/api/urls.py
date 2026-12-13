@@ -22,4 +22,6 @@ urlpatterns = [
         views.FindingNoteCreateView.as_view(),
         name="finding-notes",
     ),
+    path("vendors/", views.VendorListCreateView.as_view(), name="vendors"),
+    path("vendors/<uuid:vendor_id>/", views.VendorDetailView.as_view(), name="vendor-detail"),
 ]

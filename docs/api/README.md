@@ -16,6 +16,8 @@ Reference by area:
 
 - **[findings.md](findings.md)** — list, read, create, update, change status,
   and add notes on findings.
+- **[vendors.md](vendors.md)** — list/search vendors to resolve a name to a
+  UUID, and create a vendor for a new program.
 
 > There is **no file-attachment API**. Evidence (including screenshots) belongs
 > inline in the Markdown body of a finding, not as uploaded files.
@@ -97,6 +99,8 @@ requires, and a token must hold all of them.
 | `findings:write`  | Create findings and update their content       |
 | `findings:status` | Change a finding's disclosure status            |
 | `notes:write`     | Add notes to findings you can edit             |
+| `vendors:read`    | List, search and read vendors ([vendors.md](vendors.md)) |
+| `vendors:write`   | Create vendors ([vendors.md](vendors.md))      |
 
 Review approval and any superadmin action are deliberately **not** reachable
 through the API.

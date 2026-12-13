@@ -16,6 +16,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.db.models.functions import Lower
 from django.http import Http404
 from rest_framework import exceptions, status
 from rest_framework.response import Response
@@ -23,12 +26,14 @@ from rest_framework.views import APIView
 
 from apps.audit.models import AuditAction
 from apps.findings.models import Finding, FindingNote
+from apps.vendors.models import Vendor
 
-from .pagination import FindingPagination
+from .pagination import FindingPagination, VendorPagination
 from .serializers import (
     FindingNoteSerializer,
     FindingSerializer,
     FindingStatusSerializer,
+    VendorSerializer,
 )
 from .services import audit_api
 
@@ -243,3 +248,93 @@ class FindingNoteCreateView(FindingApiView):
             FindingNoteSerializer(note, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class VendorListCreateView(ApiView):
+    """GET: list/search vendors. POST: create a vendor.
+
+    Vendors are globally visible to any authenticated user in the UI, so there
+    is no per-object view filter here — the scope layer is the only gate. The
+    scope is still required (deny by default): ``vendors:read`` to list,
+    ``vendors:write`` to create.
+    """
+
+    required_scopes = {
+        "GET": frozenset({"vendors:read"}),
+        "POST": frozenset({"vendors:write"}),
+    }
+
+    def get(self, request: Request) -> Response:
+        # Lower("name") for a case-insensitive sort, matching the UI list.
+        queryset = Vendor.objects.all().order_by(Lower("name"))
+        search = request.query_params.get("search")
+        if search:
+            # Case-insensitive substring match on name OR slug so an agent can
+            # resolve a program name to its UUID. ORM-parameterised; no raw SQL.
+            queryset = queryset.filter(Q(name__icontains=search) | Q(slug__icontains=search))
+        paginator = VendorPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = VendorSerializer(page, many=True, context={"request": request})
+        return paginator.get_paginated_response(serializer.data)
+
+    def post(self, request: Request) -> Response:
+        serializer = VendorSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        slug = serializer.validated_data["slug"]
+        # Agent-recoverable duplicate handling: the slug is unique and derived
+        # from the name, so two agents registering the same program collide.
+        # Return 409 with the existing vendor's id/slug (not a 500 or opaque
+        # 400) so the caller can reuse it, and never silently create a
+        # near-duplicate. The pre-check is advisory; the atomic create +
+        # IntegrityError catch closes the TOCTOU race under concurrency.
+        conflict = self._slug_conflict(slug)
+        if conflict is not None:
+            return conflict
+        try:
+            with transaction.atomic():
+                vendor = serializer.save()
+        except IntegrityError:
+            conflict = self._slug_conflict(slug)
+            if conflict is not None:
+                return conflict
+            raise
+        audit_api(
+            action=AuditAction.VENDOR_CREATED_API,
+            token=request.auth,
+            actor=request.user,
+            request=request._request,  # noqa: SLF001 — underlying HttpRequest for IP/UA
+            target_kind="vendor",
+            target_id=str(vendor.id),
+            target_label=vendor.slug,
+            metadata={"vendor_id": str(vendor.id), "slug": vendor.slug},
+        )
+        return Response(
+            VendorSerializer(vendor, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @staticmethod
+    def _slug_conflict(slug: str) -> Response | None:
+        existing = Vendor.objects.filter(slug=slug).only("id", "slug").first()
+        if existing is None:
+            return None
+        return Response(
+            {
+                "detail": "A vendor with this slug already exists.",
+                "id": str(existing.id),
+                "slug": existing.slug,
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
+
+
+class VendorDetailView(ApiView):
+    """GET: vendor detail. Any valid ``vendors:read`` token (vendors are global)."""
+
+    required_scopes = {"GET": frozenset({"vendors:read"})}
+
+    def get(self, request: Request, vendor_id: str) -> Response:
+        vendor = Vendor.objects.filter(pk=vendor_id).first()
+        if vendor is None:
+            raise Http404
+        return Response(VendorSerializer(vendor, context={"request": request}).data)
