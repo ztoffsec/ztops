@@ -57,4 +57,6 @@ CLAUDE.md
 implementations.md
 # --- kept local, excluded from the public repo ---
 deploy/
-docs/
+docs/*
+# ...except the public, consumer-facing API reference, which is tracked.
+!docs/api/
