@@ -22,6 +22,11 @@ urlpatterns = [
         views.FindingNoteCreateView.as_view(),
         name="finding-notes",
     ),
+    path(
+        "findings/<uuid:finding_id>/images/",
+        views.FindingImageUploadView.as_view(),
+        name="finding-images",
+    ),
     path("vendors/", views.VendorListCreateView.as_view(), name="vendors"),
     path("vendors/<uuid:vendor_id>/", views.VendorDetailView.as_view(), name="vendor-detail"),
 ]

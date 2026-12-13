@@ -18,9 +18,13 @@ Reference by area:
   and add notes on findings.
 - **[vendors.md](vendors.md)** — list/search vendors to resolve a name to a
   UUID, and create a vendor for a new program.
+- **[images.md](images.md)** — upload inline images (screenshots) for a finding
+  and embed them in its Markdown.
 
-> There is **no file-attachment API**. Evidence (including screenshots) belongs
-> inline in the Markdown body of a finding, not as uploaded files.
+> There is **no arbitrary file-attachment API**. The only upload path is
+> **inline images** ([images.md](images.md)) — re-encoded raster screenshots you
+> embed in a finding's Markdown. Scripts go inline as code blocks and videos are
+> linked externally; there is no store for videos, scripts or arbitrary files.
 
 ## Authenticating
 
@@ -99,6 +103,7 @@ requires, and a token must hold all of them.
 | `findings:write`  | Create findings and update their content       |
 | `findings:status` | Change a finding's disclosure status            |
 | `notes:write`     | Add notes to findings you can edit             |
+| `attachments:write` | Upload inline images to findings you can edit ([images.md](images.md)) |
 | `vendors:read`    | List, search and read vendors ([vendors.md](vendors.md)) |
 | `vendors:write`   | Create vendors ([vendors.md](vendors.md))      |
 
